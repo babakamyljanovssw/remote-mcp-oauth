@@ -1,0 +1,112 @@
+import cors from 'cors';
+import express, { type Request, type Response } from 'express';
+import { getOAuthProtectedResourceMetadataUrl, mcpAuthRouter } from '@modelcontextprotocol/sdk/server/auth/router.js';
+import { requireBearerAuth } from '@modelcontextprotocol/sdk/server/auth/middleware/bearerAuth.js';
+import { OAuthError } from '@modelcontextprotocol/sdk/server/auth/errors.js';
+import { hostHeaderValidation } from '@modelcontextprotocol/sdk/server/middleware/hostHeaderValidation.js';
+import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
+import { HackerNewsClient } from './hn/client.js';
+import { McpOAuthProvider, SCOPES } from './auth/provider.js';
+import { createMcpServer } from './mcp/server.js';
+
+export interface AppOptions {
+  /** Public base URL clients use to reach this server, e.g. https://hn-mcp.example.com */
+  publicUrl: URL;
+  hn?: HackerNewsClient;
+}
+
+/**
+ * One origin serves both roles:
+ * - OAuth 2.1 authorization server: /authorize, /consent, /token, /register, /revoke and
+ *   /.well-known/oauth-authorization-server
+ * - MCP resource server: /mcp (Streamable HTTP, stateless) plus
+ *   /.well-known/oauth-protected-resource/mcp (RFC 9728) so clients can discover the above.
+ */
+export function createApp({ publicUrl, hn = new HackerNewsClient() }: AppOptions) {
+  const mcpUrl = new URL('/mcp', publicUrl);
+  const provider = new McpOAuthProvider(mcpUrl);
+  const app = express();
+
+  app.disable('x-powered-by');
+  app.set('trust proxy', 1); // correct client IPs for rate limiting behind a hosting proxy
+  app.use(hostHeaderValidation([publicUrl.hostname])); // DNS-rebinding protection
+
+  // Authorization server endpoints, with rate limiting, DCR and metadata from the SDK.
+  app.use(
+    mcpAuthRouter({
+      provider,
+      issuerUrl: new URL(publicUrl.origin),
+      resourceServerUrl: mcpUrl,
+      resourceName: 'Hacker News MCP',
+      scopesSupported: [...SCOPES]
+    })
+  );
+
+  // The consent screen posts here; we answer with the redirect back to the MCP client.
+  app.post('/consent', express.urlencoded({ extended: false, limit: '4kb' }), (req: Request, res: Response) => {
+    try {
+      const target = provider.completeConsent(String(req.body?.request_id ?? ''), req.body?.decision === 'allow');
+      res.redirect(302, target.href);
+    } catch (err) {
+      const message = err instanceof OAuthError ? err.message : 'Something went wrong';
+      res.status(400).type('text/plain').send(message);
+    }
+  });
+
+  const bearerAuth = requireBearerAuth({
+    verifier: provider,
+    requiredScopes: ['hn:read'],
+    resourceMetadataUrl: getOAuthProtectedResourceMetadataUrl(mcpUrl),
+    expectedResource: mcpUrl
+  });
+
+  const mcpCors = cors({
+    exposedHeaders: ['Mcp-Session-Id', 'WWW-Authenticate'],
+    allowedHeaders: ['Content-Type', 'Authorization', 'Mcp-Session-Id', 'Mcp-Protocol-Version', 'Last-Event-ID']
+  });
+  app.options('/mcp', mcpCors);
+
+  // Stateless Streamable HTTP: a fresh server + transport per request, so any instance can
+  // serve any request and nothing leaks between users.
+  app.post('/mcp', mcpCors, bearerAuth, express.json({ limit: '1mb' }), async (req: Request, res: Response) => {
+    const server = createMcpServer(hn);
+    const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined });
+    res.on('close', () => {
+      void transport.close();
+      void server.close();
+    });
+    try {
+      await server.connect(transport);
+      await transport.handleRequest(req, res, req.body);
+    } catch (err) {
+      console.error('MCP request failed', err);
+      if (!res.headersSent) {
+        res.status(500).json({ jsonrpc: '2.0', error: { code: -32603, message: 'Internal server error' }, id: null });
+      }
+    }
+  });
+
+  // No server-initiated streams or sessions in stateless mode.
+  const notAllowed = (_req: Request, res: Response) => {
+    res
+      .status(405)
+      .set('Allow', 'POST')
+      .json({ jsonrpc: '2.0', error: { code: -32000, message: 'Method not allowed' }, id: null });
+  };
+  app.get('/mcp', mcpCors, bearerAuth, notAllowed);
+  app.delete('/mcp', mcpCors, bearerAuth, notAllowed);
+
+  app.get('/healthz', (_req, res) => {
+    res.json({ ok: true });
+  });
+  app.get('/', (_req, res) => {
+    res.json({
+      name: 'Hacker News MCP server',
+      mcp: mcpUrl.href,
+      auth: 'OAuth 2.1 (authorization code + PKCE, dynamic client registration)',
+      docs: 'https://github.com/babakamyljanovssw/remote-mcp-oauth'
+    });
+  });
+
+  return { app, provider, mcpUrl };
+}

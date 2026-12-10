@@ -6,6 +6,16 @@ It is a small, complete reference for the part most MCP tutorials skip: **puttin
 
 <p align="center"><img src="docs/consent.png" alt="Consent screen shown when Claude connects" width="480"></p>
 
+## Try it live
+
+A running instance is at **`https://remote-mcp-oauth-demo.azurewebsites.net/mcp`**.
+
+- **Claude Desktop or claude.ai:** Settings → Connectors → Add custom connector, paste the URL, then click **Allow** on the consent screen.
+- **Claude Code:** `claude mcp add --transport http hacker-news https://remote-mcp-oauth-demo.azurewebsites.net/mcp`, then run `/mcp` to sign in.
+- **Terminal:** `npm run demo:client -- https://remote-mcp-oauth-demo.azurewebsites.net/mcp`
+
+It runs on a free hosting tier, so the first request after a quiet spell can take a few seconds while it wakes up. Tokens are kept in memory (see [Taking it to production](#taking-it-to-production)), so after a restart Claude simply asks you to connect again.
+
 ## What it shows
 
 - **Streamable HTTP transport**, stateless: any instance can serve any request, so it scales horizontally.
@@ -16,7 +26,7 @@ It is a small, complete reference for the part most MCP tutorials skip: **puttin
 - **Rotating refresh tokens**, token revocation, scope checks (a refresh can narrow scopes, never widen them).
 - **Hardening**: tokens and codes stored only as SHA-256 hashes, single-use codes and consent requests, short TTLs, rate limiting, Host header validation against DNS rebinding, a strict CSP and anti-framing headers on the consent page, and HTML escaping of client-supplied names.
 - **5 tools** with zod-validated inputs and read-only annotations.
-- **30 tests**, including a full end-to-end run with the official MCP TypeScript client.
+- **35 tests**, including a full end-to-end run with the official MCP TypeScript client.
 
 ## Tools
 
@@ -127,11 +137,11 @@ The demo keeps everything in memory and approves with a single click, to stay se
 ## Tests
 
 ```bash
-npm test          # 30 tests
+npm test          # 35 tests
 npm run typecheck
 ```
 
-The OAuth suite starts the real app on a random port and covers discovery, the full flow with the official SDK client, consent denial, invalid resources and scopes, PKCE mismatch, code reuse, client binding, refresh rotation, scope widening, revocation, Host header rejection and consent-page escaping. Hacker News is faked, so tests run offline.
+The OAuth suite starts the real app on a random port and covers discovery, the full flow with the official SDK client, consent denial, invalid resources and scopes, PKCE mismatch, code reuse, client binding, refresh rotation, scope widening, revocation, Host header rejection and consent-page escaping. A landing-page suite checks that browsers get the HTML page while MCP clients still get the OAuth challenge. Hacker News is faked, so tests run offline.
 
 ## License
 

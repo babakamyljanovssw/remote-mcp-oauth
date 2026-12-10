@@ -8,6 +8,7 @@ import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/
 import { HackerNewsClient } from './hn/client.js';
 import { McpOAuthProvider, SCOPES } from './auth/provider.js';
 import { createMcpServer } from './mcp/server.js';
+import { LANDING_HEADERS, renderLandingPage, wantsHtml } from './web/landing.js';
 
 export interface AppOptions {
   /** Public base URL clients use to reach this server, e.g. https://hn-mcp.example.com */
@@ -25,6 +26,7 @@ export interface AppOptions {
 export function createApp({ publicUrl, hn = new HackerNewsClient() }: AppOptions) {
   const mcpUrl = new URL('/mcp', publicUrl);
   const provider = new McpOAuthProvider(mcpUrl);
+  const landingPage = renderLandingPage(mcpUrl);
   const app = express();
 
   app.disable('x-powered-by');
@@ -93,13 +95,23 @@ export function createApp({ publicUrl, hn = new HackerNewsClient() }: AppOptions
       .set('Allow', 'POST')
       .json({ jsonrpc: '2.0', error: { code: -32000, message: 'Method not allowed' }, id: null });
   };
+  // A person who opens the MCP address in a browser gets the landing page instead of a
+  // 401. MCP clients never ask for text/html, so they still get the OAuth challenge.
+  app.get('/mcp', (req: Request, res: Response, next) => {
+    if (!req.headers.authorization && wantsHtml(req.headers.accept)) return res.redirect(302, '/');
+    next();
+  });
   app.get('/mcp', mcpCors, bearerAuth, notAllowed);
   app.delete('/mcp', mcpCors, bearerAuth, notAllowed);
 
   app.get('/healthz', (_req, res) => {
     res.json({ ok: true });
   });
-  app.get('/', (_req, res) => {
+  app.get('/', (req, res) => {
+    if (wantsHtml(req.headers.accept)) {
+      res.set(LANDING_HEADERS).send(landingPage);
+      return;
+    }
     res.json({
       name: 'Hacker News MCP server',
       mcp: mcpUrl.href,

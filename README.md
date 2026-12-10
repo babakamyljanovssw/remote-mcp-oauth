@@ -27,9 +27,9 @@ It runs on a free hosting tier, so the first request after a quiet spell can tak
 - **Dynamic Client Registration** (RFC 7591), so new clients register themselves.
 - **Resource indicators** (RFC 8707): tokens are bound to this server's `/mcp` URL and refused anywhere else.
 - **Rotating refresh tokens**, token revocation, scope checks (a refresh can narrow scopes, never widen them).
-- **Hardening**: tokens and codes stored only as SHA-256 hashes, single-use codes and consent requests, short TTLs, rate limiting, Host header validation against DNS rebinding, a strict CSP and anti-framing headers on the consent page, and HTML escaping of client-supplied names.
+- **Hardening**: tokens and codes stored only as SHA-256 hashes, single-use codes and consent requests, short TTLs, rate limiting, Host and `Origin` header validation against DNS rebinding (foreign origins get `403`, as the spec requires), a strict CSP and anti-framing headers on the consent page, and HTML escaping of client-supplied names.
 - **5 tools** with zod-validated inputs and read-only annotations.
-- **54 tests**, including a full end-to-end run with the official MCP TypeScript client.
+- **55 tests**, including a full end-to-end run with the official MCP TypeScript client.
 
 ## Tools
 
@@ -142,6 +142,7 @@ docker run -p 3000:3000 -e PUBLIC_URL=https://hn-mcp.example.com hn-mcp
 | `PUBLIC_URL` | `http://localhost:$PORT` | The address clients use. Must be `https` anywhere but localhost. Also used for Host header validation. |
 | `PORT` | `3000` | Listen port |
 | `HOST` | `127.0.0.1` (`0.0.0.0` in Docker) | Listen address |
+| `ALLOWED_ORIGINS` | none | Comma-separated browser origins, besides this server's own, allowed to call `/mcp` (for example the MCP Inspector). Requests with no `Origin`, like Claude's, are always allowed. |
 | `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET` | unset | Turn on sign-in with GitHub |
 | `ENTRA_CLIENT_ID`, `ENTRA_CLIENT_SECRET`, `ENTRA_TENANT` | unset, `common` | Turn on sign-in with Microsoft Entra ID |
 | `SIGN_IN_PROVIDER` | inferred | `github` or `entra` when both are configured |
@@ -160,11 +161,11 @@ The demo keeps everything in memory to stay self-contained. For real use:
 ## Tests
 
 ```bash
-npm test          # 54 tests
+npm test          # 55 tests
 npm run typecheck
 ```
 
-The OAuth suite starts the real app on a random port and covers discovery, the full flow with the official SDK client, consent denial, invalid resources and scopes, PKCE mismatch, code reuse, client binding, refresh rotation, scope widening, revocation, Host header rejection and consent-page escaping. A sign-in suite runs the GitHub and Microsoft flows against fakes: state and cookie binding, single use, cancellation, the user carried through refresh, and id_token checks (audience, issuer per tenant, nonce, unknown keys, tenant pinning). A landing-page suite checks that browsers get the HTML page while MCP clients still get the OAuth challenge. Hacker News is faked, so tests run offline.
+The OAuth suite starts the real app on a random port and covers discovery, the full flow with the official SDK client, consent denial, invalid resources and scopes, PKCE mismatch, code reuse, client binding, refresh rotation, scope widening, revocation, Host header rejection, foreign-`Origin` rejection, `405` for GET and DELETE on `/mcp`, and consent-page escaping. A sign-in suite runs the GitHub and Microsoft flows against fakes: state and cookie binding, single use, cancellation, the user carried through refresh, and id_token checks (audience, issuer per tenant, nonce, unknown keys, tenant pinning). A landing-page suite checks that browsers get the HTML page (with `405` on `/mcp`) while MCP clients still get the OAuth challenge. Hacker News is faked, so tests run offline.
 
 ## License
 

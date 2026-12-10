@@ -6,7 +6,8 @@ import { OAuthError } from '@modelcontextprotocol/sdk/server/auth/errors.js';
 import { hostHeaderValidation } from '@modelcontextprotocol/sdk/server/middleware/hostHeaderValidation.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import { HackerNewsClient } from './hn/client.js';
-import { McpOAuthProvider, SCOPES } from './auth/provider.js';
+import { CALLBACK_PATH, LOGIN_COOKIE, McpOAuthProvider, SCOPES } from './auth/provider.js';
+import type { IdentityProvider } from './auth/identity.js';
 import { createMcpServer } from './mcp/server.js';
 import { LANDING_HEADERS, renderLandingPage, wantsHtml } from './web/landing.js';
 
@@ -14,6 +15,8 @@ export interface AppOptions {
   /** Public base URL clients use to reach this server, e.g. https://hn-mcp.example.com */
   publicUrl: URL;
   hn?: HackerNewsClient;
+  /** Upstream sign-in (Microsoft Entra ID). Without it, the consent screen alone approves. */
+  identityProvider?: IdentityProvider;
 }
 
 /**
@@ -23,10 +26,10 @@ export interface AppOptions {
  * - MCP resource server: /mcp (Streamable HTTP, stateless) plus
  *   /.well-known/oauth-protected-resource/mcp (RFC 9728) so clients can discover the above.
  */
-export function createApp({ publicUrl, hn = new HackerNewsClient() }: AppOptions) {
+export function createApp({ publicUrl, hn = new HackerNewsClient(), identityProvider }: AppOptions) {
   const mcpUrl = new URL('/mcp', publicUrl);
-  const provider = new McpOAuthProvider(mcpUrl);
-  const landingPage = renderLandingPage(mcpUrl);
+  const provider = new McpOAuthProvider(mcpUrl, Date.now, identityProvider);
+  const landingPage = renderLandingPage(mcpUrl, identityProvider?.name);
   const app = express();
 
   app.disable('x-powered-by');
@@ -52,6 +55,22 @@ export function createApp({ publicUrl, hn = new HackerNewsClient() }: AppOptions
     } catch (err) {
       const message = err instanceof OAuthError ? err.message : 'Something went wrong';
       res.status(400).type('text/plain').send(message);
+    }
+  });
+
+  // The upstream identity provider (Microsoft Entra ID) sends the browser back here.
+  app.get(CALLBACK_PATH, async (req: Request, res: Response) => {
+    try {
+      const q = req.query;
+      await provider.completeLogin(
+        res,
+        { state: str(q.state), code: str(q.code), error: str(q.error) },
+        readCookie(req.headers.cookie, LOGIN_COOKIE)
+      );
+    } catch (err) {
+      if (!(err instanceof OAuthError)) console.error('Sign-in callback failed', err);
+      const message = err instanceof OAuthError ? err.message : 'Something went wrong';
+      if (!res.headersSent) res.status(400).set('Cache-Control', 'no-store').type('text/plain').send(message);
     }
   });
 
@@ -121,4 +140,14 @@ export function createApp({ publicUrl, hn = new HackerNewsClient() }: AppOptions
   });
 
   return { app, provider, mcpUrl };
+}
+
+const str = (value: unknown) => (typeof value === 'string' ? value : undefined);
+
+function readCookie(header: string | undefined, name: string): string | undefined {
+  for (const part of header?.split(';') ?? []) {
+    const [key, ...rest] = part.trim().split('=');
+    if (key === name) return decodeURIComponent(rest.join('='));
+  }
+  return undefined;
 }

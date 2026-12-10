@@ -1,3 +1,5 @@
+import type { SignedInUser } from './identity.js';
+
 const SCOPE_TEXT: Record<string, string> = {
   'hn:read': 'Read Hacker News stories, comments and user profiles'
 };
@@ -13,9 +15,15 @@ export function renderConsentPage(opts: {
   redirectUri: string;
   scopes: string[];
   resource: string;
+  user?: SignedInUser;
 }): string {
   const redirect = new URL(opts.redirectUri);
   const scopes = opts.scopes.map(s => `<li>${escapeHtml(SCOPE_TEXT[s] ?? s)}</li>`).join('');
+  const user = opts.user
+    ? `<p class="who">Signed in with ${escapeHtml(opts.user.provider)} as <strong>${escapeHtml(opts.user.name)}</strong>${
+        detail(opts.user) ? `<br><span>${escapeHtml(detail(opts.user)!)}</span>` : ''
+      }</p>`
+    : '';
 
   return `<!doctype html>
 <html lang="en">
@@ -32,13 +40,15 @@ export function renderConsentPage(opts: {
   h1 { font-size: 20px; margin: 0 0 6px; line-height: 1.3; }
   p, li { font-size: 14px; line-height: 1.5; color: #3a3a3c; }
   ul { padding-left: 20px; margin: 8px 0 14px; }
+  .who { background: #fff4ec; border: 1px solid #ffd8bf; border-radius: 8px; padding: 10px 12px; margin: 0 0 14px; }
+  .who span { color: #6e6e73; font-size: 13px; }
   .meta { font-size: 12px; color: #6e6e73; background: #f5f5f7; border-radius: 8px; padding: 10px 12px; word-break: break-all; }
   .actions { display: flex; gap: 10px; margin-top: 20px; }
   button { flex: 1; font: inherit; font-weight: 600; padding: 11px 0; border-radius: 9px; border: 1px solid #d2d2d7; background: #fff; cursor: pointer; }
   button[value=allow] { background: #ff6600; border-color: #ff6600; color: #fff; }
   @media (prefers-color-scheme: dark) {
     body { background: #1c1c1e; color: #f5f5f7; } main { background: #2c2c2e; }
-    p, li { color: #d1d1d6; } .meta { background: #3a3a3c; color: #aeaeb2; } button { background: #3a3a3c; color: #f5f5f7; border-color: #48484a; }
+    p, li { color: #d1d1d6; } .who { background: #3a2a1f; border-color: #6b3a1a; } .meta { background: #3a3a3c; color: #aeaeb2; } button { background: #3a3a3c; color: #f5f5f7; border-color: #48484a; }
   }
 </style>
 </head>
@@ -46,6 +56,7 @@ export function renderConsentPage(opts: {
 <main>
   <header>Hacker News MCP</header>
   <section>
+    ${user}
     <h1><strong>${escapeHtml(opts.clientName)}</strong> wants to connect</h1>
     <p>Allowing this lets the app use these tools on your behalf:</p>
     <ul>${scopes}</ul>
@@ -53,7 +64,7 @@ export function renderConsentPage(opts: {
       After you choose, you'll return to <strong>${escapeHtml(redirect.origin)}</strong><br>
       Access is limited to ${escapeHtml(opts.resource)}
     </div>
-    <form method="post" action="consent" class="actions">
+    <form method="post" action="/consent" class="actions">
       <input type="hidden" name="request_id" value="${escapeHtml(opts.requestId)}">
       <button type="submit" name="decision" value="deny">Deny</button>
       <button type="submit" name="decision" value="allow" autofocus>Allow</button>
@@ -62,4 +73,10 @@ export function renderConsentPage(opts: {
 </main>
 </body>
 </html>`;
+}
+
+/** The line under the name: "@login · email" for GitHub, the email for Microsoft. */
+function detail(user: SignedInUser): string | undefined {
+  const parts = [user.username && user.username !== user.name ? `@${user.username}` : undefined, user.email !== user.name ? user.email : undefined];
+  return parts.filter(Boolean).join(' · ') || undefined;
 }

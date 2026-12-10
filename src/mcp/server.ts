@@ -80,14 +80,17 @@ export function createMcpServer(hn: HackerNewsClient): McpServer {
     'whoami',
     {
       title: 'Show the current OAuth session',
-      description: 'Show which OAuth client and scopes this MCP session is authorized with, and when the access token expires.',
+      description:
+        'Show who is signed in (when the server uses GitHub or Microsoft sign-in), which OAuth client and scopes this MCP session is authorized with, and when the access token expires.',
       annotations: { title: 'Who am I', readOnlyHint: true, openWorldHint: false }
     },
     async extra => {
       const auth = extra.authInfo;
       if (!auth) return text({ authenticated: false });
+      const user = auth.extra?.user as { name: string; email?: string; username?: string; provider: string } | undefined;
       return text({
         authenticated: true,
+        user: user ? { name: user.name, username: user.username ?? null, email: user.email ?? null, signedInWith: user.provider } : null,
         clientId: auth.clientId,
         clientName: (auth.extra?.clientName as string | undefined) ?? null,
         scopes: auth.scopes,

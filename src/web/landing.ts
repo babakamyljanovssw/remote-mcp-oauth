@@ -7,17 +7,18 @@ const TOOLS: [string, string][] = [
   ['hn_search', 'Full-text search over stories or comments, by relevance or date'],
   ['hn_get_story', 'One story with its discussion as a bounded comment tree'],
   ['hn_get_user', 'Karma, account age and "about" text for a user'],
-  ['whoami', 'The client, scopes and token expiry of the current connection']
+  ['whoami', 'Who signed in, plus the client, scopes and token expiry of the connection']
 ];
 
 const FEATURES = [
   'OAuth 2.1 authorization code flow with PKCE (S256) and a consent screen',
+  'Real sign-in with GitHub (or Microsoft Entra ID) before consent; the GitHub token is revoked right after',
   'Zero-config discovery: Protected Resource Metadata (RFC 9728) and Authorization Server Metadata (RFC 8414)',
   'Dynamic Client Registration (RFC 7591), so Claude registers itself',
   'Tokens bound to this server with resource indicators (RFC 8707), rotating refresh tokens, revocation',
   'Stateless Streamable HTTP transport that scales horizontally',
   'Hashed tokens, single-use codes, rate limiting, DNS-rebinding protection, strict CSP',
-  '35 automated tests, including an end-to-end run with the official MCP client'
+  '54 automated tests, including an end-to-end run with the official MCP client'
 ];
 
 /** Headers for the landing page: no scripts, no framing, nothing loaded from elsewhere. */
@@ -30,8 +31,16 @@ export const LANDING_HEADERS = {
 } as const;
 
 /** The page a person sees when they open the server's address in a browser. */
-export function renderLandingPage(mcpUrl: URL): string {
+export function renderLandingPage(mcpUrl: URL, signInWith?: string): string {
   const url = escapeHtml(mcpUrl.href);
+  const provider = signInWith ? escapeHtml(signInWith) : undefined;
+  const signInStep = provider ? `sign in with ${provider}, then click <strong>Allow</strong>` : 'then click <strong>Allow</strong> on the consent screen';
+  const signInNote =
+    provider === 'GitHub'
+      ? '<p class="hint">Sign-in only reads your public GitHub profile and email, nothing from your repositories.</p>'
+      : provider
+        ? `<p class="hint">Sign-in with ${provider} only reads your name and email.</p>`
+        : '';
   const tools = TOOLS.map(([name, text]) => `<tr><td><code>${name}</code></td><td>${escapeHtml(text)}</td></tr>`).join('');
   const features = FEATURES.map(f => `<li>${escapeHtml(f)}</li>`).join('');
 
@@ -90,11 +99,12 @@ export function renderLandingPage(mcpUrl: URL): string {
       <ol>
         <li>Open <strong>Settings &rarr; Connectors &rarr; Add custom connector</strong>.</li>
         <li>Paste the address above and click <strong>Add</strong>.</li>
-        <li>Click <strong>Connect</strong>, then <strong>Allow</strong> on the consent screen.</li>
+        <li>Click <strong>Connect</strong>, ${signInStep}.</li>
       </ol>
       <h2 style="margin-top:20px">Claude Code</h2>
       <pre><code>claude mcp add --transport http hacker-news ${url}</code></pre>
       <p class="hint">Then run <code>/mcp</code> and choose Authenticate.</p>
+      ${signInNote}
       <p class="try">Then ask: &ldquo;What is Hacker News saying about MCP this week? Summarise the top discussion.&rdquo;</p>
     </section>
     <section>

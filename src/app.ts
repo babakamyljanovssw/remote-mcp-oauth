@@ -19,6 +19,8 @@ export interface AppOptions {
   identityProvider?: IdentityProvider;
   /** Browser origins, besides this server's own, allowed to call /mcp (e.g. the MCP Inspector). */
   allowedOrigins?: string[];
+  /** JSON file that keeps registered clients and tokens across restarts. In memory only when unset. */
+  stateFile?: string;
 }
 
 /**
@@ -28,9 +30,9 @@ export interface AppOptions {
  * - MCP resource server: /mcp (Streamable HTTP, stateless) plus
  *   /.well-known/oauth-protected-resource/mcp (RFC 9728) so clients can discover the above.
  */
-export function createApp({ publicUrl, hn = new HackerNewsClient(), identityProvider, allowedOrigins = [] }: AppOptions) {
+export function createApp({ publicUrl, hn = new HackerNewsClient(), identityProvider, allowedOrigins = [], stateFile }: AppOptions) {
   const mcpUrl = new URL('/mcp', publicUrl);
-  const provider = new McpOAuthProvider(mcpUrl, Date.now, identityProvider);
+  const provider = new McpOAuthProvider(mcpUrl, Date.now, identityProvider, stateFile);
   const landingPage = renderLandingPage(mcpUrl, identityProvider?.name);
   const app = express();
 

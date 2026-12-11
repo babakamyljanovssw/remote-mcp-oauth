@@ -16,7 +16,7 @@ A running instance is at **`https://remote-mcp-oauth-demo.azurewebsites.net/mcp`
 
 The live instance uses GitHub sign-in and only reads your public profile and email; the GitHub token is revoked straight after. Ask Claude to run `whoami` to see who you are connected as.
 
-It runs on a free hosting tier, so the first request after a quiet spell can take a few seconds while it wakes up. Tokens are kept in memory (see [Taking it to production](#taking-it-to-production)), so after a restart Claude simply asks you to connect again.
+It runs on a free hosting tier, so the first request after a quiet spell can take a few seconds while it wakes up. Sign-ins are saved to a small state file, so a restart or redeploy does not ask you to connect again.
 
 ## What it shows
 
@@ -29,7 +29,7 @@ It runs on a free hosting tier, so the first request after a quiet spell can tak
 - **Rotating refresh tokens**, token revocation, scope checks (a refresh can narrow scopes, never widen them).
 - **Hardening**: tokens and codes stored only as SHA-256 hashes, single-use codes and consent requests, short TTLs, rate limiting, Host and `Origin` header validation against DNS rebinding (foreign origins get `403`, as the spec requires), a strict CSP and anti-framing headers on the consent page, and HTML escaping of client-supplied names.
 - **5 tools** with zod-validated inputs and read-only annotations.
-- **55 tests**, including a full end-to-end run with the official MCP TypeScript client.
+- **59 tests**, including a full end-to-end run with the official MCP TypeScript client.
 
 ## Tools
 
@@ -142,6 +142,7 @@ docker run -p 3000:3000 -e PUBLIC_URL=https://hn-mcp.example.com hn-mcp
 | `PUBLIC_URL` | `http://localhost:$PORT` | The address clients use. Must be `https` anywhere but localhost. Also used for Host header validation. |
 | `PORT` | `3000` | Listen port |
 | `HOST` | `127.0.0.1` (`0.0.0.0` in Docker) | Listen address |
+| `STATE_FILE` | none (memory only) | JSON file that keeps registered clients and token hashes across restarts, e.g. `/home/data/remote-mcp-oauth/state.json` on Azure App Service |
 | `ALLOWED_ORIGINS` | none | Comma-separated browser origins, besides this server's own, allowed to call `/mcp` (for example the MCP Inspector). Requests with no `Origin`, like Claude's, are always allowed. |
 | `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET` | unset | Turn on sign-in with GitHub |
 | `ENTRA_CLIENT_ID`, `ENTRA_CLIENT_SECRET`, `ENTRA_TENANT` | unset, `common` | Turn on sign-in with Microsoft Entra ID |
@@ -151,9 +152,9 @@ Runs on any container host (Fly.io, Render, Railway, Cloud Run, Azure Container 
 
 ## Taking it to production
 
-The demo keeps everything in memory to stay self-contained. For real use:
+The demo keeps everything in memory, plus an optional state file (`STATE_FILE`) for registered clients and token hashes so sign-ins survive restarts on a single instance. For real use:
 
-- **Storage**: replace the `Map`s in `McpOAuthProvider` with Redis or a database so tokens survive restarts and are shared across instances.
+- **Storage**: replace the `Map`s and state file in `McpOAuthProvider` with Redis or a database so tokens are shared across instances.
 - **Per-user data**: the signed-in user is already in `AuthInfo.extra.user`; key any user data on its `subject`.
 - **Scopes**: split read and write tools into separate scopes and check them per tool.
 - **Observability**: log tool calls with client id and latency; alert on token errors and upstream failures.
@@ -161,11 +162,11 @@ The demo keeps everything in memory to stay self-contained. For real use:
 ## Tests
 
 ```bash
-npm test          # 55 tests
+npm test          # 59 tests
 npm run typecheck
 ```
 
-The OAuth suite starts the real app on a random port and covers discovery, the full flow with the official SDK client, consent denial, invalid resources and scopes, PKCE mismatch, code reuse, client binding, refresh rotation, scope widening, revocation, Host header rejection, foreign-`Origin` rejection, `405` for GET and DELETE on `/mcp`, and consent-page escaping. A sign-in suite runs the GitHub and Microsoft flows against fakes: state and cookie binding, single use, cancellation, the user carried through refresh, and id_token checks (audience, issuer per tenant, nonce, unknown keys, tenant pinning). A landing-page suite checks that browsers get the HTML page (with `405` on `/mcp`) while MCP clients still get the OAuth challenge. Hacker News is faked, so tests run offline.
+The OAuth suite starts the real app on a random port and covers discovery, the full flow with the official SDK client, consent denial, invalid resources and scopes, PKCE mismatch, code reuse, client binding, refresh rotation, scope widening, revocation, Host header rejection, foreign-`Origin` rejection, `405` for GET and DELETE on `/mcp`, and consent-page escaping. A sign-in suite runs the GitHub and Microsoft flows against fakes: state and cookie binding, single use, cancellation, the user carried through refresh, and id_token checks (audience, issuer per tenant, nonce, unknown keys, tenant pinning). A landing-page suite checks that browsers get the HTML page (with `405` on `/mcp`) while MCP clients still get the OAuth challenge. A state-file suite restarts the provider and checks that clients, tokens and refresh rotation survive, that only hashes are written (mode `600`), and that revoked, expired or other-address tokens are dropped. Hacker News is faked, so tests run offline.
 
 ## License
 
